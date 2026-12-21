@@ -1,0 +1,70 @@
+name: README Link Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-links:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify outbound URLs in README.md
+        run: |
+          python - <<'PY'
+          import re
+          import sys
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          text = Path("README.md").read_text(encoding="utf-8")
+          urls = sorted(set(re.findall(r"https?://[^\s\)\]>\"']+", text)))
+          if not urls:
+              print("No URLs found in README.md")
+              sys.exit(1)
+
+          failures = []
+          headers = {"User-Agent": "Mozilla/5.0 (compatible; readme-link-check/1.0)"}
+          for url in urls:
+              status = None
+              for method in ("HEAD", "GET"):
+                  req = urllib.request.Request(url, method=method, headers=headers)
+                  try:
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          status = resp.status
+                          break
+                  except urllib.error.HTTPError as err:
+                      status = err.code
+                      if method == "HEAD" and err.code in (403, 405, 429):
+                          continue
+                      break
+                  except Exception as exc:
+                      status = f"ERR:{exc}"
+                      break
+              ok = isinstance(status, int) and (200 <= status < 400 or status in (403, 999))
+              flag = "OK" if ok else "FAIL"
+              print(f"[{flag}] {status} {url}")
+              if not ok:
+                  failures.append((url, status))
+
+          if failures:
+              print(f"\n{len(failures)} broken link(s) detected.")
+              sys.exit(1)
+          print(f"\nAll {len(urls)} URL(s) reachable.")
+          PY
