@@ -17,12 +17,52 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+
+      - name: Verify Markdown structure and policy checks
+        run: |
+          python - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          text = Path("README.md").read_text(encoding="utf-8")
+          featured_repos = (
+              "DocuMind",
+              "ecommerce-return-policy-agent",
+              "noteweave",
+              "whiteout-encyclopedia",
+              "sentimentscope-sentiment-analysis",
+              "helix-os",
+          )
+          vetoed_repos = ("ai-risk-register", "scp-archive")
+
+          errors = []
+          for repo in featured_repos:
+              expected = f"https://github.com/TheClairvoyantBeing/{repo}"
+              if expected not in text:
+                  errors.append(f"Missing featured repo link: {expected}")
+
+          for vetoed in vetoed_repos:
+              if vetoed in text:
+                  errors.append(f"Vetoed/excluded repo referenced in README.md: {vetoed}")
+
+          email_pattern = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+          found_emails = email_pattern.findall(text)
+          if found_emails:
+              errors.append(f"Plaintext email address detected ({len(found_emails)} hit(s)).")
+
+          if errors:
+              for err in errors:
+                  print(f"[FAIL] {err}")
+              sys.exit(1)
+          print(f"[OK] All {len(featured_repos)} featured repos linked; 0 vetoed repos; 0 plaintext emails.")
+          PY
 
       - name: Verify outbound URLs in README.md
         run: |
@@ -32,12 +72,17 @@ jobs:
           import urllib.error
           import urllib.request
           from pathlib import Path
+          from urllib.parse import urlparse
 
           text = Path("README.md").read_text(encoding="utf-8")
           urls = sorted(set(re.findall(r"https?://[^\s\)\]>\"']+", text)))
           if not urls:
               print("No URLs found in README.md")
               sys.exit(1)
+
+          def is_linkedin_host(url: str) -> bool:
+              netloc = (urlparse(url).hostname or "").lower()
+              return netloc == "linkedin.com" or netloc.endswith(".linkedin.com")
 
           failures = []
           headers = {"User-Agent": "Mozilla/5.0 (compatible; readme-link-check/1.0)"}
@@ -57,7 +102,8 @@ jobs:
                   except Exception as exc:
                       status = f"ERR:{exc}"
                       break
-              ok = isinstance(status, int) and (200 <= status < 400 or status in (403, 999))
+              linkedin_bot_block = is_linkedin_host(url) and status in (403, 999)
+              ok = isinstance(status, int) and (200 <= status < 400 or linkedin_bot_block)
               flag = "OK" if ok else "FAIL"
               print(f"[{flag}] {status} {url}")
               if not ok:
